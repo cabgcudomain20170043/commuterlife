@@ -5314,6 +5314,15 @@
     const _supportsHoverDrag = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
     // ── HELPER: convert any Google Drive URL to a direct-serving lh3 URL ──────
+    // Only real image files can be a card cover; PDFs and Word files show as broken previews.
+    function isImageFile(name, url) {
+        const imgRe = /\.(jpe?g|png|gif|webp|heic)$/i;
+        const clean = s => String(s || '').split('?')[0].split('#')[0];
+        if (name) return imgRe.test(clean(name));
+        if (url && String(url).includes('lh3.googleusercontent.com')) return true;
+        return imgRe.test(clean(url));
+    }
+
     function toDirectDriveUrl(url) {
         if (!url) return url;
         if (url.includes('lh3.googleusercontent.com')) return url;
@@ -8786,6 +8795,7 @@
 
         // Parse inspiration JSON for file attachment (try .value first, then .text)
         let inspirationUrl = null;
+        let coverUrl = null;
         if (inspirationValue) {
             try {
                 const inspirationData = JSON.parse(inspirationValue);
@@ -8799,6 +8809,7 @@
                                 isLink: false
                             });
                             if (!inspirationUrl) inspirationUrl = file.url;
+                            if (!coverUrl && isImageFile(file.name, file.url)) coverUrl = file.url;
                         }
                     });
                 }
@@ -8812,6 +8823,7 @@
                         isLink: true
                     });
                     inspirationUrl = inspirationValue;
+                    if (isImageFile('', inspirationValue)) coverUrl = inspirationValue;
                 }
             }
         }
@@ -8825,6 +8837,7 @@
                 isLink: true
             });
             inspirationUrl = inspirationText;
+            if (isImageFile('', inspirationText)) coverUrl = inspirationText;
         }
 
         // Build a well-formatted description with metadata on separate lines
@@ -8923,7 +8936,7 @@
             createdAt: new Date().toISOString(),
             customFields: [],
             attachments: attachments,
-            coverImage: inspirationUrl ? toDirectDriveUrl(inspirationUrl) : '',  // Auto-set cover from the Design Inspiration/cover file field
+            coverImage: coverUrl ? toDirectDriveUrl(coverUrl) : '',  // Auto-set cover only from an image file in the Design Inspiration field
             _mondayId: item.id  // Track original Monday.com ID to prevent re-imports
         };
 
