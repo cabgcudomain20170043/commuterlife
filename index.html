@@ -1138,6 +1138,8 @@
             transition: height 0.2s ease;
         }
         .modal-cover.has-cover-image { height: 220px; }
+        .modal-cover-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; display: none; }
+        .modal-cover.has-cover-image .modal-cover-img { display: block; }
         .modal-cover-scrim {
             position: absolute; inset: 0;
             background: linear-gradient(to top, rgba(28, 28, 30, 0.97), rgba(28, 28, 30, 0.55) 55%, transparent);
@@ -4738,6 +4740,7 @@
 
             <div class="modal-cover-wrap">
                 <div id="taskModalCover" class="modal-cover">
+                    <img id="taskModalCoverImg" class="modal-cover-img" alt="" referrerpolicy="no-referrer" data-error-action="cover-img-fallback">
                     <div class="modal-cover-scrim"></div>
                     <button type="button" class="modal-cover-close-btn" data-action="close-modal" data-arg="taskModal" aria-label="Close">&times;</button>
                     <div class="modal-cover-title-wrap">
@@ -5329,6 +5332,38 @@
         const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
         if (match && match[1]) return `https://lh3.googleusercontent.com/d/${match[1]}`;
         return url;
+    }
+
+    // Google sometimes answers 403 for a Drive image link. When a cover fails to
+    // load, try Google's other addresses for the same file: thumbnail straight
+    // away, then a differently-sized lh3 link after a pause in case of throttling.
+    function coverImgFallback(img) {
+        const failedSrc = img.getAttribute('src') || '';
+        const step = Number(img.dataset.coverStep || 0);
+        if (!failedSrc || step >= 2) return;
+        if (step === 0) img.dataset.coverSrc = failedSrc;
+        const original = img.dataset.coverSrc;
+        const idMatch = original.match(/^https:\/\/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
+        img.dataset.coverStep = String(step + 1);
+        if (step === 0) {
+            img.src = idMatch ? `https://drive.google.com/thumbnail?id=${idMatch[1]}&sz=w1600` : original;
+        } else if (idMatch) {
+            setTimeout(() => {
+                // Skip if the image was pointed at another cover in the meantime
+                if (img.getAttribute('src') === failedSrc) img.src = `https://lh3.googleusercontent.com/d/${idMatch[1]}=w1600`;
+            }, 3000);
+        }
+    }
+
+    function setModalCover(url) {
+        const coverEl = document.getElementById('taskModalCover');
+        const img = document.getElementById('taskModalCoverImg');
+        delete img.dataset.coverStep;
+        delete img.dataset.coverSrc;
+        if (url) img.src = url; else img.removeAttribute('src');
+        coverEl.classList.toggle('has-cover-image', !!url);
+        const removeCoverBtn = document.getElementById('removeCoverBtn');
+        if (removeCoverBtn) removeCoverBtn.style.display = url ? 'inline-flex' : 'none';
     }
 
     let appData = { boards: [], columns: [], tasks: [], automations: [], settings: {}, activeBoardId: null };
@@ -7708,7 +7743,7 @@
                     membersHtml = collabBadge + '<div class="collab-avatars">' + avatars + '</div>';
                 }
                 let coverHtml = '';
-                if(task.coverImage) { coverHtml = `<div class="card-cover"><img src="${task.coverImage}" loading="lazy" alt="" data-error-action="img-retry-once"></div>`; }
+                if(task.coverImage) { coverHtml = `<div class="card-cover"><img src="${task.coverImage}" loading="lazy" alt="" referrerpolicy="no-referrer" data-error-action="cover-img-fallback"></div>`; }
                 let attachmentBadge = '';
                 if(task.attachments && task.attachments.length > 0) { attachmentBadge = `<div class="card-meta-item" title="Attachments"><svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a2 2 0 0 1-2.8-2.8l7.9-7.9"/></svg><span>${task.attachments.length}</span></div>`; }
 
@@ -11709,7 +11744,6 @@
             avatarEl.innerHTML = getAvatarContent(currentUserName || 'Me');
         }
         
-        const coverEl = document.getElementById('taskModalCover');
         if (taskId) {
             const task = appData.tasks.find(t => t.id === taskId);
             currentEditingTask = JSON.parse(JSON.stringify(task));
@@ -11734,18 +11768,13 @@
             document.getElementById('taskPriority').value = task.priority || '';
             currentEditingTask.postingSchedule = normalizePostingSchedule(task.postingSchedule);
 
-            const removeCoverBtn = document.getElementById('removeCoverBtn');
-            if (task.coverImage) { coverEl.style.backgroundImage = `url('${task.coverImage}')`; coverEl.classList.add('has-cover-image'); if (removeCoverBtn) removeCoverBtn.style.display = 'inline-flex'; }
-            else { coverEl.style.backgroundImage = ''; coverEl.classList.remove('has-cover-image'); if (removeCoverBtn) removeCoverBtn.style.display = 'none'; }
+            setModalCover(task.coverImage);
             renderCustomFields(); renderMembers(); renderLabels(); renderChecklist(); renderAttachments(); renderComments(); renderPostingSchedule();
         } else {
             currentEditingTask = { checklist: [], members: [], labels: [], customFields: [], attachments: [], postingSchedule: { story: [], photo: [], reel: [] } };
             titleEl.value = ''; descEl.innerHTML = ''; dueEl.value = ''; _cdpUpdateBtnLabel(''); document.getElementById('taskEventLocation').value = ''; document.getElementById('taskPriority').value = '';
 
-            coverEl.style.backgroundImage = '';
-            coverEl.classList.remove('has-cover-image');
-            const removeCoverBtnNew = document.getElementById('removeCoverBtn');
-            if (removeCoverBtnNew) removeCoverBtnNew.style.display = 'none';
+            setModalCover('');
             currentEditingTask.comments = []; renderCustomFields(); renderMembers(); renderLabels(); renderChecklist(); renderAttachments(); renderComments(); renderPostingSchedule();
         }
         hideChecklistInput();
@@ -12282,11 +12311,7 @@
                     if (!currentEditingTask) currentEditingTask = {};
                     // FIX: use lh3 direct URL for cover image
                     currentEditingTask.coverImage = toDirectDriveUrl(result.url);
-                    const coverEl = document.getElementById('taskModalCover');
-                    coverEl.style.backgroundImage = "url('" + currentEditingTask.coverImage + "')";
-                    coverEl.classList.add('has-cover-image');
-                    const removeCoverBtn = document.getElementById('removeCoverBtn');
-                    if (removeCoverBtn) removeCoverBtn.style.display = 'inline-flex';
+                    setModalCover(currentEditingTask.coverImage);
                     autoSaveAttachments(); showToast("Cover image set!");
                 } else {
                     showToast("Cover upload failed: " + result.error);
@@ -12302,11 +12327,7 @@
 
     function removeCover() {
         if(currentEditingTask) currentEditingTask.coverImage = '';
-        const coverEl = document.getElementById('taskModalCover');
-        coverEl.style.backgroundImage = '';
-        coverEl.classList.remove('has-cover-image');
-        const removeCoverBtn = document.getElementById('removeCoverBtn');
-        if (removeCoverBtn) removeCoverBtn.style.display = 'none';
+        setModalCover('');
         scheduleAutoSave();
     }
 
@@ -15274,7 +15295,7 @@
         // Cover
         if (task.coverImage) {
             html += `<div style="width:100%; height:220px; overflow:hidden;">
-                <img src="${task.coverImage}" style="width:100%; height:100%; object-fit:cover;" alt="">
+                <img src="${task.coverImage}" style="width:100%; height:100%; object-fit:cover;" alt="" referrerpolicy="no-referrer" data-error-action="cover-img-fallback">
             </div>`;
         }
 
@@ -20412,7 +20433,7 @@
         if (!el) return;
         switch (el.dataset.errorAction) {
             case 'img-remove-self': e.target.remove(); break;
-            case 'img-retry-once': if(!e.target.dataset.retried){ e.target.dataset.retried='1'; e.target.src=e.target.src; } break;
+            case 'cover-img-fallback': coverImgFallback(e.target); break;
             case 'img-fallback-html': e.target.parentNode.innerHTML = e.target.dataset.fallback; break;
         }
     }, true);
